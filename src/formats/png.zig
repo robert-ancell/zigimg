@@ -110,6 +110,8 @@ pub const PNG = struct {
         try png_writer.writeSignature();
         try png_writer.writeHeader(header);
 
+        try png_writer.writeText("Title", "PngSuite"); // FIXME
+
         if (PixelFormat.isIndexed(pixels)) {
             try png_writer.writePalette(pixels);
         }
@@ -185,6 +187,78 @@ const PngWriter = struct {
         try writer.writeInt(u8, @intFromEnum(header.compression_method), .big);
         try writer.writeInt(u8, @intFromEnum(header.filter_method), .big);
         try writer.writeInt(u8, @intFromEnum(header.interlace_method), .big);
+
+        try writer.flush();
+    }
+
+    fn isLatin1(codepoint: u8) bool {
+        return (codepoint >= 0x20 and codepoint <= 0x7e) or (codepoint >= 0xa1 and codepoint <= 0xff);
+    }
+
+    fn isValidKeyword(keyword: [:0]const u8) bool {
+        if (keyword.len < 1 or keyword.len > 79)
+	    return false;
+
+        for (keyword) |codepoint| {
+            if (!isLatin1(codepoint))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// tEXt chunk
+    pub fn writeText(self: *PngWriter, keyword: [:0]const u8, text: [:0]const u8) Image.WriteError!void {
+        var chunk_writer: ChunkWriter = .init(self.writer, self.chunk_buffer, Chunks.tEXt);
+        var writer = &chunk_writer.writer;
+
+        if (!isValidKeyword(keyword))
+            return Image.WriteError.InvalidData;
+
+        try writer.writeAll(keyword);
+        try writer.writeAll(text[0..text.len - 1]);
+
+        try writer.flush();
+    }
+
+    /// zTXt chunk
+    pub fn writeCompressedText(self: *PngWriter, keyword: [:0]const u8, compression_method: CompressionMethod, text: [:0]const u8) Image.WriteError!void {
+        var chunk_writer: ChunkWriter = .init(self.writer, self.chunk_buffer, Chunks.zTXt);
+        var writer = &chunk_writer.writer;
+
+        if (!isValidKeyword(keyword))
+            return Image.WriteError.InvalidData;
+
+        try writer.writeAll(keyword);
+        try writer.writeInt(u8, @intFromEnum(compression_method), .big);
+        // FIXME: compressed text
+        try writer.writeAll(text[0..text.len - 1]);
+
+        try writer.flush();
+    }
+
+    /// iTXt
+    pub fn writeInternationalText(self: *PngWriter, keyword: [:0]const u8, language: [:0] u8, translated_keyword: [:0]const u8, compression_method: ?CompressionMethod, text: [:0]const u8) Image.WriteError!void {
+        var chunk_writer: ChunkWriter = .init(self.writer, self.chunk_buffer, Chunks.zTXt);
+        var writer = &chunk_writer.writer;
+
+        if (!isValidKeyword(keyword))
+            return Image.WriteError.InvalidData;
+
+        // FIXME: validate language tag
+
+        try writer.writeAll(keyword);
+        if (compression_method == null) {
+            try writer.writeByte(u8, 0);
+            try writer.writeByte(u8, 0);
+        } else {
+            try writer.writeByte(u8, 1);
+            try writer.writeInt(u8, @intFromEnum(compression_method), .big);
+        }
+        try writer.writeAll(language);
+        try writer.writeAll(translated_keyword);
+        // FIXME: compressed text
+        try writer.writeAll(text[0..text.len - 1]);
 
         try writer.flush();
     }
